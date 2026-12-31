@@ -51,7 +51,9 @@ jobs:
             exit 1
           fi
 
-          echo "project_dir=$(dirname "$PROJECT")" >> "$GITHUB_OUTPUT"
+          PROJECT_DIR=$(dirname "$PROJECT")
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+          echo "Godot project: $PROJECT_DIR"
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -67,12 +69,10 @@ jobs:
             SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
           fi
 
-          if [ -z "$SDKMANAGER" ] || [ ! -f "$SDKMANAGER" ]; then
+          if [ ! -f "$SDKMANAGER" ]; then
             echo "ERROR: sdkmanager not found"
             exit 1
           fi
-
-          echo "Using SDK manager: $SDKMANAGER"
 
           yes | "$SDKMANAGER" --licenses || true
 
@@ -83,19 +83,14 @@ jobs:
 
           echo "Android SDK installed."
 
-      - name: Start Android Debug Bridge
+      - name: Download Godot 4.3
         run: |
-          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          wget -q \
+            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip \
+            -O /tmp/godot.zip
 
-          adb start-server
-          adb version
-          adb devices
-
-      - name: Download Godot editor
-        run: |
-          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
-
-          unzip -q Godot_v4.3-stable_linux.x86_64.zip -d /tmp/godot
+          mkdir -p /tmp/godot
+          unzip -q /tmp/godot.zip -d /tmp/godot
 
           chmod +x /tmp/godot/Godot_v4.3-stable_linux.x86_64
 
@@ -103,23 +98,58 @@ jobs:
         run: |
           mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
 
-          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz \
+          wget -q \
+            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz \
             -O /tmp/templates.tpz
 
+          mkdir -p /tmp/godot_templates
           unzip -q /tmp/templates.tpz -d /tmp/godot_templates
 
           cp -r /tmp/godot_templates/templates/. \
             "$HOME/.local/share/godot/export_templates/4.3.stable/"
 
+          echo "Export templates installed."
+
       - name: Install Android build template
         timeout-minutes: 5
         run: |
-          timeout 240s /tmp/godot/Godot_v4.3-stable_linux.x86_64 \
+          GODOT="/tmp/godot/Godot_v4.3-stable_linux.x86_64"
+          PROJECT="${{ steps.godot.outputs.project_dir }}"
+          TEMPLATE="$HOME/.local/share/godot/export_templates/4.3.stable/android_source.zip"
+
+          echo "Installing Android build template..."
+
+          "$GODOT" \
             --headless \
             --editor \
-            --path "${{ steps.godot.outputs.project_dir }}" \
+            --path "$PROJECT" \
             --install-android-build-template \
             --quit
+
+          echo "Checking Android source template..."
+
+          if [ ! -f "$TEMPLATE" ]; then
+            echo "ERROR: Android source template missing"
+            find "$HOME/.local/share/godot/export_templates" -type f
+            exit 1
+          fi
+
+          echo "Extracting Android Gradle template into project..."
+
+          mkdir -p "$PROJECT/android/build"
+          unzip -oq "$TEMPLATE" -d "$PROJECT/android/build"
+
+          echo "Checking extracted files..."
+
+          find "$PROJECT/android/build" -maxdepth 2 -type f | head -40
+
+          if [ ! -f "$PROJECT/android/build/build.gradle" ] && \
+             [ ! -f "$PROJECT/android/build/build.gradle.kts" ]; then
+            echo "ERROR: Android Gradle build files were not found"
+            exit 1
+          fi
+
+          echo "Android build template installed successfully."
 
       - name: Enable Gradle Build
         run: |
@@ -130,42 +160,38 @@ jobs:
           path = Path("${{ steps.godot.outputs.project_dir }}") / "export_presets.cfg"
 
           if not path.exists():
-              raise SystemExit("Android export_presets.cfg not found")
+              raise SystemExit("ERROR: export_presets.cfg not found")
 
           content = path.read_text()
-
-          match = re.search(
-              r'(?ms)^\[preset\.(\d+)\]\s*\n(.*?)(?=^\[preset\.|\Z)',
-              content
-          )
-
           android = None
 
-          for m in re.finditer(
-              r'(?ms)^\[preset\.(\d+)\]\s*\n(.*?)(?=^\[preset\.|\Z)',
-              content
-          ):
-              if re.search(r'(?m)^name\s*=\s*"Android"\s*$', m.group(2)):
-                  android = m.group(1)
+          pattern = r'(?ms)^\[preset\.(\d+)\]\s*\n(.*?)(?=^\[preset\.|\Z)'
+
+          for match in re.finditer(pattern, content):
+              if re.search(r'(?m)^name\s*=\s*"Android"\s*$', match.group(2)):
+                  android = match.group(1)
                   break
 
           if android is None:
-              raise SystemExit("Android export preset not found")
+              raise SystemExit("ERROR: Android export preset not found")
 
           section_name = f"[preset.{android}.options]"
           start = content.find(section_name)
 
           if start < 0:
-              raise SystemExit("Android preset options not found")
+              raise SystemExit("ERROR: Android preset options not found")
 
           next_section = re.search(
               r'(?m)^\[.*\]\s*$',
               content[start + len(section_name):]
           )
 
-          end = start + len(section_name) + next_section.start() if next_section else len(content)
-          section = content[start:end]
+          end = (
+              start + len(section_name) + next_section.start()
+              if next_section else len(content)
+          )
 
+          section = content[start:end]
           key = "gradle_build/use_gradle_build"
 
           if re.search(rf'(?m)^{re.escape(key)}\s*=', section):
@@ -180,22 +206,50 @@ jobs:
           content = content[:start] + section + content[end:]
           path.write_text(content)
 
-          print("Gradle Build enabled.")
+          print("Android Gradle Build enabled.")
           PY
 
-      - name: Export Android game
-        uses: firebelley/godot-export@v6.0.0
-        with:
-          godot_executable_download_url: https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
-          godot_export_templates_download_url: https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
-          relative_project_path: ${{ steps.godot.outputs.project_dir }}
-          relative_export_path: build
-          export_debug: true
-          archive_output: false
+      - name: Verify Android build environment
+        run: |
+          echo "Java:"
+          java -version
+
+          echo "Android SDK:"
+          ls "$ANDROID_HOME/platform-tools"
+
+          echo "Android template:"
+          test -f "${{ steps.godot.outputs.project_dir }}/android/build/build.gradle" \
+            || test -f "${{ steps.godot.outputs.project_dir }}/android/build/build.gradle.kts"
+
+          echo "Environment checks passed."
+
+      - name: Export Android APK
+        run: |
+          GODOT="/tmp/godot/Godot_v4.3-stable_linux.x86_64"
+          PROJECT="${{ steps.godot.outputs.project_dir }}"
+
+          mkdir -p build
+
+          "$GODOT" \
+            --headless \
+            --path "$PROJECT" \
+            --export-debug "Android" \
+            "$GITHUB_WORKSPACE/build/RileysRunaway.apk"
+
+          echo "APK export finished."
+
+      - name: Check APK
+        run: |
+          if [ ! -f build/RileysRunaway.apk ]; then
+            echo "ERROR: APK was not created"
+            exit 1
+          fi
+
+          ls -lh build/RileysRunaway.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: rileys-runaway-3d-apk
-          path: build/**/*.apk
+          path: build/RileysRunaway.apk
           if-no-files-found: error
