@@ -1,32 +1,70 @@
 
-name: Build Riley's Runaway 3D
+name: Build Riley's Runaway 3D APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [ main ]
+    branches:
+      - main
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install unzip
-        run: sudo apt-get update && sudo apt-get install -y unzip
-
-      - name: Extract 3D game
         run: |
-          unzip -q Rileys_Runaway_3D_Android_Project.zip -d project
+          sudo apt-get update
+          sudo apt-get install -y unzip
+
+      - name: Find and extract 3D game
+        run: |
+          mkdir -p project
+          echo "Searching for game ZIP..."
+          find . -type f -iname '*.zip'
+          ZIP=$(find . -type f -iname '*3D*Project*.zip' | head -n 1)
+
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: No 3D project ZIP found."
+            exit 1
+          fi
+
+          echo "Extracting $ZIP"
+          unzip -q "$ZIP" -d project
+          echo "Extracted files:"
+          find project -maxdepth 3 -type f | head -100
+
+      - name: Find Godot project
+        id: godot
+        run: |
+          PROJECT=$(find project -name project.godot -print -quit)
+
+          if [ -z "$PROJECT" ]; then
+            echo "ERROR: project.godot was not found."
+            exit 1
+          fi
+
+          echo "project_dir=$(dirname "$PROJECT")" >> "$GITHUB_OUTPUT"
 
       - name: Export Android game
         uses: firebelley/godot-export@v6.0.0
         with:
           godot_executable_download_url: https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
           godot_export_templates_download_url: https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
-          relative_project_path: project/Rileys_Runaway_3D
+          relative_project_path: ${{ steps.godot.outputs.project_dir }}
           relative_export_path: build
           export_debug: true
           archive_output: false
+
+      - name: Upload Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rileys-runaway-3d-apk
+          path: build/**/*.apk
+          if-no-files-found: error
