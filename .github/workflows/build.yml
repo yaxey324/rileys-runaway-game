@@ -11,7 +11,11 @@ permissions:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
+
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
 
     steps:
       - name: Checkout repository
@@ -29,7 +33,8 @@ jobs:
           ZIP=$(find . -type f -iname '*3D*Project*.zip' | head -n 1)
 
           if [ -z "$ZIP" ]; then
-            echo "No 3D game ZIP found"
+            echo "ERROR: Game ZIP not found"
+            find . -maxdepth 3 -type f
             exit 1
           fi
 
@@ -42,7 +47,7 @@ jobs:
           PROJECT=$(find project -name project.godot -print -quit)
 
           if [ -z "$PROJECT" ]; then
-            echo "project.godot not found"
+            echo "ERROR: project.godot not found"
             exit 1
           fi
 
@@ -54,15 +59,36 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android platform tools
+      - name: Install Android SDK packages
         run: |
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 
-          echo "Starting Android Debug Bridge..."
+          if [ ! -f "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          fi
+
+          if [ -z "$SDKMANAGER" ] || [ ! -f "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found"
+            exit 1
+          fi
+
+          echo "Using SDK manager: $SDKMANAGER"
+
+          yes | "$SDKMANAGER" --licenses || true
+
+          "$SDKMANAGER" \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+
+          echo "Android SDK installed."
+
+      - name: Start Android Debug Bridge
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+
           adb start-server
+          adb version
           adb devices
 
       - name: Download Godot editor
@@ -88,8 +114,6 @@ jobs:
       - name: Install Android build template
         timeout-minutes: 5
         run: |
-          echo "Installing Android build template..."
-
           timeout 240s /tmp/godot/Godot_v4.3-stable_linux.x86_64 \
             --headless \
             --editor \
@@ -97,13 +121,67 @@ jobs:
             --install-android-build-template \
             --quit
 
-          echo "Android build template installed."
-
-      - name: Check Android Debug Bridge
+      - name: Enable Gradle Build
         run: |
-          adb start-server
-          adb devices
-          adb version
+          python3 <<'PY'
+          from pathlib import Path
+          import re
+
+          path = Path("${{ steps.godot.outputs.project_dir }}") / "export_presets.cfg"
+
+          if not path.exists():
+              raise SystemExit("Android export_presets.cfg not found")
+
+          content = path.read_text()
+
+          match = re.search(
+              r'(?ms)^\[preset\.(\d+)\]\s*\n(.*?)(?=^\[preset\.|\Z)',
+              content
+          )
+
+          android = None
+
+          for m in re.finditer(
+              r'(?ms)^\[preset\.(\d+)\]\s*\n(.*?)(?=^\[preset\.|\Z)',
+              content
+          ):
+              if re.search(r'(?m)^name\s*=\s*"Android"\s*$', m.group(2)):
+                  android = m.group(1)
+                  break
+
+          if android is None:
+              raise SystemExit("Android export preset not found")
+
+          section_name = f"[preset.{android}.options]"
+          start = content.find(section_name)
+
+          if start < 0:
+              raise SystemExit("Android preset options not found")
+
+          next_section = re.search(
+              r'(?m)^\[.*\]\s*$',
+              content[start + len(section_name):]
+          )
+
+          end = start + len(section_name) + next_section.start() if next_section else len(content)
+          section = content[start:end]
+
+          key = "gradle_build/use_gradle_build"
+
+          if re.search(rf'(?m)^{re.escape(key)}\s*=', section):
+              section = re.sub(
+                  rf'(?m)^{re.escape(key)}\s*=.*$',
+                  f'{key}=true',
+                  section
+              )
+          else:
+              section += f'\n{key}=true\n'
+
+          content = content[:start] + section + content[end:]
+          path.write_text(content)
+
+          print("Gradle Build enabled.")
+          PY
 
       - name: Export Android game
         uses: firebelley/godot-export@v6.0.0
