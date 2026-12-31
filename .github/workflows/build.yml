@@ -16,6 +16,7 @@ jobs:
     env:
       ANDROID_HOME: /usr/local/lib/android/sdk
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      GODOT: /tmp/godot/Godot_v4.3-stable_linux.x86_64
 
     steps:
       - name: Checkout repository
@@ -91,8 +92,7 @@ jobs:
 
           mkdir -p /tmp/godot
           unzip -q /tmp/godot.zip -d /tmp/godot
-
-          chmod +x /tmp/godot/Godot_v4.3-stable_linux.x86_64
+          chmod +x "$GODOT"
 
       - name: Install Godot export templates
         run: |
@@ -108,16 +108,13 @@ jobs:
           cp -r /tmp/godot_templates/templates/. \
             "$HOME/.local/share/godot/export_templates/4.3.stable/"
 
-          echo "Export templates installed."
+          echo "Godot export templates installed."
 
       - name: Install Android build template
         timeout-minutes: 5
         run: |
-          GODOT="/tmp/godot/Godot_v4.3-stable_linux.x86_64"
           PROJECT="${{ steps.godot.outputs.project_dir }}"
           TEMPLATE="$HOME/.local/share/godot/export_templates/4.3.stable/android_source.zip"
-
-          echo "Installing Android build template..."
 
           "$GODOT" \
             --headless \
@@ -126,30 +123,23 @@ jobs:
             --install-android-build-template \
             --quit
 
-          echo "Checking Android source template..."
-
           if [ ! -f "$TEMPLATE" ]; then
             echo "ERROR: Android source template missing"
             find "$HOME/.local/share/godot/export_templates" -type f
             exit 1
           fi
 
-          echo "Extracting Android Gradle template into project..."
-
           mkdir -p "$PROJECT/android/build"
           unzip -oq "$TEMPLATE" -d "$PROJECT/android/build"
 
-          echo "Checking extracted files..."
-
-          find "$PROJECT/android/build" -maxdepth 2 -type f | head -40
-
           if [ ! -f "$PROJECT/android/build/build.gradle" ] && \
              [ ! -f "$PROJECT/android/build/build.gradle.kts" ]; then
-            echo "ERROR: Android Gradle build files were not found"
+            echo "ERROR: Android Gradle files missing"
+            find "$PROJECT/android" -maxdepth 3 -type f
             exit 1
           fi
 
-          echo "Android build template installed successfully."
+          echo "Android build template installed."
 
       - name: Enable Gradle Build
         run: |
@@ -206,32 +196,65 @@ jobs:
           content = content[:start] + section + content[end:]
           path.write_text(content)
 
-          print("Android Gradle Build enabled.")
+          print("Gradle Build enabled.")
           PY
 
-      - name: Verify Android build environment
+      - name: Verify Android SDK
         run: |
-          echo "Java:"
-          java -version
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          test -d "$ANDROID_HOME/platforms/android-34"
+          test -d "$ANDROID_HOME/build-tools/34.0.0"
 
-          echo "Android SDK:"
-          ls "$ANDROID_HOME/platform-tools"
+          echo "Android SDK checks passed."
 
-          echo "Android template:"
-          test -f "${{ steps.godot.outputs.project_dir }}/android/build/build.gradle" \
-            || test -f "${{ steps.godot.outputs.project_dir }}/android/build/build.gradle.kts"
+      - name: Start persistent ADB server
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          export ADB_SERVER_PORT=5037
 
-          echo "Environment checks passed."
+          echo "Starting ADB server..."
+
+          adb start-server
+
+          for i in $(seq 1 15); do
+            if adb devices >/tmp/adb-devices.txt 2>&1; then
+              if grep -q "List of devices attached" /tmp/adb-devices.txt; then
+                cat /tmp/adb-devices.txt
+                echo "ADB server is responding."
+                break
+              fi
+            fi
+
+            sleep 2
+          done
+
+          cat /tmp/adb-devices.txt
+          adb version
+
+          if ! adb devices >/dev/null 2>&1; then
+            echo "ERROR: ADB server is not responding."
+            exit 1
+          fi
 
       - name: Export Android APK
+        timeout-minutes: 15
         run: |
-          GODOT="/tmp/godot/Godot_v4.3-stable_linux.x86_64"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          export ADB_SERVER_PORT=5037
+
           PROJECT="${{ steps.godot.outputs.project_dir }}"
 
           mkdir -p build
 
+          echo "Checking ADB immediately before export..."
+          adb start-server
+          adb devices
+
+          echo "Exporting Riley's Runaway..."
+
           "$GODOT" \
             --headless \
+            --verbose \
             --path "$PROJECT" \
             --export-debug "Android" \
             "$GITHUB_WORKSPACE/build/RileysRunaway.apk"
@@ -240,7 +263,7 @@ jobs:
 
       - name: Check APK
         run: |
-          if [ ! -f build/RileysRunaway.apk ]; then
+          if [ ! -s build/RileysRunaway.apk ]; then
             echo "ERROR: APK was not created"
             exit 1
           fi
