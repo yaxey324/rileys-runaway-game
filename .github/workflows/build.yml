@@ -48,69 +48,22 @@ jobs:
 
           echo "project_dir=$(dirname "$PROJECT")" >> "$GITHUB_OUTPUT"
 
-      - name: Enable Gradle Build in Android preset
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android platform tools
         run: |
-          python3 <<'PY'
-          from pathlib import Path
-          import re
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-          path = Path("${{ steps.godot.outputs.project_dir }}") / "export_presets.cfg"
-
-          if not path.exists():
-              raise SystemExit("ERROR: export_presets.cfg not found")
-
-          content = path.read_text()
-          match = re.search(
-              r'(?ms)^\[preset\.(\d+)\]\s*\n(.*?)(?=^\[preset\.|\Z)',
-              content
-          )
-
-          android_index = None
-
-          for m in re.finditer(
-              r'(?ms)^\[preset\.(\d+)\]\s*\n(.*?)(?=^\[preset\.|\Z)',
-              content
-          ):
-              if re.search(r'(?m)^name\s*=\s*"Android"\s*$', m.group(2)):
-                  android_index = m.group(1)
-                  break
-
-          if android_index is None:
-              raise SystemExit("ERROR: Android export preset not found")
-
-          section_name = f"[preset.{android_index}.options]"
-          start = content.find(section_name)
-
-          if start == -1:
-              raise SystemExit("ERROR: Android preset options not found")
-
-          end_match = re.search(
-              r'(?m)^\[.*\]\s*$',
-              content[start + len(section_name):]
-          )
-
-          end = (
-              start + len(section_name) + end_match.start()
-              if end_match else len(content)
-          )
-
-          section = content[start:end]
-
-          if re.search(r'(?m)^gradle_build/use_gradle_build\s*=', section):
-              section = re.sub(
-                  r'(?m)^gradle_build/use_gradle_build\s*=.*$',
-                  'gradle_build/use_gradle_build=true',
-                  section
-              )
-          else:
-              section = section.rstrip() + \
-                  '\ngradle_build/use_gradle_build=true\n'
-
-          content = content[:start] + section + content[end:]
-          path.write_text(content)
-
-          print("Android Gradle Build enabled successfully.")
-          PY
+          echo "Starting Android Debug Bridge..."
+          adb start-server
+          adb devices
 
       - name: Download Godot editor
         run: |
@@ -144,7 +97,13 @@ jobs:
             --install-android-build-template \
             --quit
 
-          echo "Android build template step finished."
+          echo "Android build template installed."
+
+      - name: Check Android Debug Bridge
+        run: |
+          adb start-server
+          adb devices
+          adb version
 
       - name: Export Android game
         uses: firebelley/godot-export@v6.0.0
