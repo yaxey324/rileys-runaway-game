@@ -23,19 +23,25 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK licences
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+
+      - name: Install Android SDK packages
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Unpack game project
-        run: |
-          unzip -q Rileys_Runaway_Android_Project.zip -d project
+        run: unzip -q Rileys_Runaway_Android_Project.zip -d project
 
       - name: Build APK
-        working-directory: project/rileys-runaway-android
-        run: gradle assembleDebug
+        working-directory: project/rileys_runaway_android
+        run: gradle --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: rileys-runaway-apk
-          path: project/rileys-runaway-android/app/build/outputs/apk/debug/app-debug.apk
+          path: project/rileys_runaway_android/app/build/outputs/apk/debug/app-debug.apk
