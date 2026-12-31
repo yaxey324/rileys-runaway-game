@@ -1,4 +1,3 @@
-
 name: Build Riley's Runaway 3D APK
 
 on:
@@ -27,20 +26,24 @@ jobs:
         run: |
           mkdir -p project
           ZIP=$(find . -type f -iname '*3D*Project*.zip' | head -n 1)
+
           if [ -z "$ZIP" ]; then
             echo "No 3D game ZIP found"
             exit 1
           fi
+
           unzip -q "$ZIP" -d project
 
       - name: Find Godot project
         id: godot
         run: |
           PROJECT=$(find project -name project.godot -print -quit)
+
           if [ -z "$PROJECT" ]; then
             echo "project.godot not found"
             exit 1
           fi
+
           echo "project_dir=$(dirname "$PROJECT")" >> "$GITHUB_OUTPUT"
 
       - name: Download Godot editor
@@ -52,16 +55,37 @@ jobs:
       - name: Install Godot export templates
         run: |
           mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
-          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -O /tmp/templates.tpz
+
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz \
+            -O /tmp/templates.tpz
+
           unzip -q /tmp/templates.tpz -d /tmp/godot_templates
-          cp -r /tmp/godot_templates/templates/. "$HOME/.local/share/godot/export_templates/4.3.stable/"
+
+          cp -r /tmp/godot_templates/templates/. \
+            "$HOME/.local/share/godot/export_templates/4.3.stable/"
 
       - name: Install Android build template
+        timeout-minutes: 5
         run: |
-          /tmp/godot/Godot_v4.3-stable_linux.x86_64 \
+          echo "Checking Android source template..."
+
+          TEMPLATE="$HOME/.local/share/godot/export_templates/4.3.stable/android_source.zip"
+
+          if [ ! -f "$TEMPLATE" ]; then
+            echo "Android source template is missing!"
+            find "$HOME/.local/share/godot/export_templates" -maxdepth 3 -type f
+            exit 1
+          fi
+
+          echo "Installing Android build template..."
+
+          timeout 240s /tmp/godot/Godot_v4.3-stable_linux.x86_64 \
             --headless \
+            --verbose \
             --path "${{ steps.godot.outputs.project_dir }}" \
             --install-android-build-template
+
+          echo "Android build template installed."
 
       - name: Export Android game
         uses: firebelley/godot-export@v6.0.0
