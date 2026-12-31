@@ -26,31 +26,32 @@ jobs:
       - name: Find and extract 3D game
         run: |
           mkdir -p project
-          echo "Searching for game ZIP..."
-          find . -type f -iname '*.zip'
           ZIP=$(find . -type f -iname '*3D*Project*.zip' | head -n 1)
-
           if [ -z "$ZIP" ]; then
-            echo "ERROR: No 3D project ZIP found."
+            echo "ERROR: No 3D game ZIP found"
             exit 1
           fi
-
-          echo "Extracting $ZIP"
           unzip -q "$ZIP" -d project
-          echo "Extracted files:"
-          find project -maxdepth 3 -type f | head -100
 
       - name: Find Godot project
         id: godot
         run: |
           PROJECT=$(find project -name project.godot -print -quit)
-
           if [ -z "$PROJECT" ]; then
-            echo "ERROR: project.godot was not found."
+            echo "ERROR: project.godot not found"
             exit 1
           fi
+          DIR=$(dirname "$PROJECT")
+          echo "project_dir=$DIR" >> "$GITHUB_OUTPUT"
 
-          echo "project_dir=$(dirname "$PROJECT")" >> "$GITHUB_OUTPUT"
+      - name: Enable Gradle Android build
+        run: |
+          PRESET="${{ steps.godot.outputs.project_dir }}/export_presets.cfg"
+          if [ ! -f "$PRESET" ]; then
+            echo "ERROR: export_presets.cfg not found"
+            exit 1
+          fi
+          sed -i 's/^gradle_build\/use_gradle_build=.*/gradle_build\/use_gradle_build=true/' "$PRESET"
 
       - name: Export Android game
         uses: firebelley/godot-export@v6.0.0
