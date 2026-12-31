@@ -21,14 +21,14 @@ jobs:
       - name: Install unzip
         run: |
           sudo apt-get update
-          sudo apt-get install -y unzip
+          sudo apt-get install -y unzip wget
 
-      - name: Find and extract 3D game
+      - name: Find and extract game
         run: |
           mkdir -p project
           ZIP=$(find . -type f -iname '*3D*Project*.zip' | head -n 1)
           if [ -z "$ZIP" ]; then
-            echo "ERROR: No 3D game ZIP found"
+            echo "No 3D game ZIP found"
             exit 1
           fi
           unzip -q "$ZIP" -d project
@@ -38,20 +38,30 @@ jobs:
         run: |
           PROJECT=$(find project -name project.godot -print -quit)
           if [ -z "$PROJECT" ]; then
-            echo "ERROR: project.godot not found"
+            echo "project.godot not found"
             exit 1
           fi
-          DIR=$(dirname "$PROJECT")
-          echo "project_dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "project_dir=$(dirname "$PROJECT")" >> "$GITHUB_OUTPUT"
 
-      - name: Enable Gradle Android build
+      - name: Download Godot editor
         run: |
-          PRESET="${{ steps.godot.outputs.project_dir }}/export_presets.cfg"
-          if [ ! -f "$PRESET" ]; then
-            echo "ERROR: export_presets.cfg not found"
-            exit 1
-          fi
-          sed -i 's/^gradle_build\/use_gradle_build=.*/gradle_build\/use_gradle_build=true/' "$PRESET"
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
+          unzip -q Godot_v4.3-stable_linux.x86_64.zip -d /tmp/godot
+          chmod +x /tmp/godot/Godot_v4.3-stable_linux.x86_64
+
+      - name: Install Godot export templates
+        run: |
+          mkdir -p "$HOME/.local/share/godot/export_templates/4.3.stable"
+          wget -q https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz -O /tmp/templates.tpz
+          unzip -q /tmp/templates.tpz -d /tmp/godot_templates
+          cp -r /tmp/godot_templates/templates/. "$HOME/.local/share/godot/export_templates/4.3.stable/"
+
+      - name: Install Android build template
+        run: |
+          /tmp/godot/Godot_v4.3-stable_linux.x86_64 \
+            --headless \
+            --path "${{ steps.godot.outputs.project_dir }}" \
+            --install-android-build-template
 
       - name: Export Android game
         uses: firebelley/godot-export@v6.0.0
@@ -63,7 +73,7 @@ jobs:
           export_debug: true
           archive_output: false
 
-      - name: Upload Android APK
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: rileys-runaway-3d-apk
