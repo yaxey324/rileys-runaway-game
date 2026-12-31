@@ -1,0 +1,41 @@
+
+name: Build Riley's Runaway APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Unpack game project
+        run: |
+          unzip -q Rileys_Runaway_Android_Project.zip -d project
+
+      - name: Build APK
+        working-directory: project/rileys-runaway-android
+        run: gradle assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: rileys-runaway-apk
+          path: project/rileys-runaway-android/app/build/outputs/apk/debug/app-debug.apk
