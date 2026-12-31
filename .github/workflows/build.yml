@@ -1,47 +1,32 @@
 
-name: Build Riley's Runaway APK
+name: Build Riley's Runaway 3D
 
 on:
   workflow_dispatch:
   push:
     branches: [ main ]
 
-permissions:
-  contents: read
-
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Check out repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Java
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+      - name: Install unzip
+        run: sudo apt-get update && sudo apt-get install -y unzip
 
-      - name: Accept Android SDK licences
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-
-      - name: Install Android SDK packages
+      - name: Extract 3D game
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
-            "platform-tools" \
-            "platforms;android-35" \
-            "build-tools;35.0.0"
+          unzip -q Rileys_Runaway_3D_Android_Project.zip -d project
 
-      - name: Unpack game project
-        run: unzip -q Rileys_Runaway_Android_Project.zip -d project
-
-      - name: Build APK
-        working-directory: project/rileys_runaway_android
-        run: gradle --no-daemon assembleDebug
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - name: Export Android game
+        uses: firebelley/godot-export@v6.0.0
         with:
-          name: rileys-runaway-apk
-          path: project/rileys_runaway_android/app/build/outputs/apk/debug/app-debug.apk
+          godot_executable_download_url: https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip
+          godot_export_templates_download_url: https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_export_templates.tpz
+          relative_project_path: project/Rileys_Runaway_3D
+          relative_export_path: build
+          export_debug: true
+          archive_output: false
